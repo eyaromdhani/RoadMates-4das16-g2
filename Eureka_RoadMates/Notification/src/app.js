@@ -14,6 +14,9 @@ app.get('/health', (req, res) => {
 app.get('/info', (req, res) =>
     res.json({ app: 'Microservice Notification', version: '1.0.0', tech: 'Node.js / Express' }));
 
+// Documentation OpenAPI (consommée par le Swagger centralisé du gateway)
+app.get('/v3/api-docs', (req, res) => res.json(require('./docs/openapi')));
+
 // l'ordre compte : les routes les plus spécifiques d'abord
 app.use('/api/notifications/conversations', require('./routes/conversationRoutes'));
 app.use('/api/notifications/messages', require('./routes/messageRoutes'));
