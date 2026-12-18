@@ -23,6 +23,6 @@ public class BookingDto {
 
     @JsonIgnore
     public String getDriverId() {
-        return ride == null ? null : ride.getDriverId();
+        return ride == null ? null : ride.getDriverUuid();
     }
 }

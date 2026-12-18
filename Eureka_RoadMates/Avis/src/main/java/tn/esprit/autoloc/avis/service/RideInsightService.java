@@ -5,6 +5,7 @@ import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
+import tn.esprit.autoloc.avis.client.InterServiceCallExecutor;
 import tn.esprit.autoloc.avis.client.ReservationClient;
 import tn.esprit.autoloc.avis.client.TrajetsClient;
 import tn.esprit.autoloc.avis.client.dto.RideDto;
@@ -13,6 +14,7 @@ import tn.esprit.autoloc.avis.client.dto.VehicleDto;
 import tn.esprit.autoloc.avis.dto.RankedRideDto;
 import tn.esprit.autoloc.avis.dto.RideReliabilityDto;
 import tn.esprit.autoloc.avis.entity.TrustScore;
+import tn.esprit.autoloc.avis.exception.RemoteServiceUnavailableException;
 import tn.esprit.autoloc.avis.repository.TrustScoreRepository;
 
 import java.util.Comparator;
@@ -28,6 +30,7 @@ public class RideInsightService {
 
     private final TrajetsClient trajetsClient;
     private final ReservationClient reservationClient;
+    private final InterServiceCallExecutor interServiceCallExecutor;
     private final TrustScoreRepository trustScoreRepository;
 
     @Value("${rides.excluded-statuses:CANCELLED,ANNULE}")
@@ -35,7 +38,8 @@ public class RideInsightService {
 
     // F2 : fiabilité d'un trajet (MS Trajets)
     public RideReliabilityDto getReliability(String rideId) {
-        RideDto ride = trajetsClient.getRide(rideId);
+        RideDto ride = interServiceCallExecutor.execute(
+                "trajets", "GET /api/rides/" + rideId, () -> trajetsClient.getRide(rideId));
         VehicleDto vehicle = fetchVehicle(ride.getVehicleId());
         Optional<TrustScore> ts = ride.getDriverId() == null
                 ? Optional.empty()
@@ -58,7 +62,9 @@ public class RideInsightService {
 
     // F3 : recherche classée par réputation (MS Réservation + MS Trajets)
     public List<RankedRideDto> searchRanked(String departure, String arrival, int seats, Double minScore) {
-        List<RideIndexDto> found = reservationClient.findRides(departure, arrival, seats);
+        List<RideIndexDto> found = interServiceCallExecutor.execute(
+                "reservation", "GET /search/rides/find",
+                () -> reservationClient.findRides(departure, arrival, seats));
 
         return found.stream()
                 .limit(MAX_RESULTS)
@@ -73,16 +79,22 @@ public class RideInsightService {
         // Le MS Trajets fait foi : on écarte les trajets annulés ou terminés
         RideDto source = null;
         try {
-            source = trajetsClient.getRide(indexed.getId());
-        } catch (FeignException e) {
+            source = interServiceCallExecutor.execute(
+                    "trajets", "GET /api/rides/" + indexed.getId(),
+                    () -> trajetsClient.getRide(indexed.getId()));
+        } catch (FeignException | RemoteServiceUnavailableException e) {
             log.warn("Trajet {} non vérifié dans le MS Trajets : {}", indexed.getId(), e.getMessage());
         }
         if (source != null && isExcluded(source.getStatus())) {
             return Optional.empty();
         }
 
-        TrustScore ts = indexed.getDriverId() == null ? null
-                : trustScoreRepository.findById(indexed.getDriverId()).orElse(null);
+        String driverId = indexed.getDriverUuid();
+        if (driverId == null && source != null) {
+            driverId = source.getDriverId();
+        }
+        TrustScore ts = driverId == null ? null
+                : trustScoreRepository.findById(driverId).orElse(null);
 
         if (minScore != null && (ts == null || ts.getScore() < minScore)) {
             return Optional.empty();
@@ -92,7 +104,7 @@ public class RideInsightService {
 
         return Optional.of(RankedRideDto.builder()
                 .rideId(indexed.getId())
-                .driverId(indexed.getDriverId())
+                .driverId(driverId)
                 .departure(indexed.getDeparture())
                 .arrival(indexed.getArrival())
                 .departAt(indexed.getDepartAt())
@@ -114,8 +126,10 @@ public class RideInsightService {
     private VehicleDto fetchVehicle(String vehicleId) {
         if (vehicleId == null) return null;
         try {
-            return trajetsClient.getVehicle(vehicleId);
-        } catch (FeignException e) {
+            return interServiceCallExecutor.execute(
+                    "trajets", "GET /api/vehicles/" + vehicleId,
+                    () -> trajetsClient.getVehicle(vehicleId));
+        } catch (FeignException | RemoteServiceUnavailableException e) {
             log.warn("Véhicule {} indisponible : {}", vehicleId, e.getMessage());
             return null;
         }

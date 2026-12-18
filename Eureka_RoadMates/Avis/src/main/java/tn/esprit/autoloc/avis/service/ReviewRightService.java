@@ -1,15 +1,22 @@
 package tn.esprit.autoloc.avis.service;
 
 import lombok.RequiredArgsConstructor;
+import org.springframework.data.domain.PageRequest;
+import org.springframework.data.domain.Sort;
+import org.springframework.dao.DuplicateKeyException;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.web.server.ResponseStatusException;
+import feign.FeignException;
+import tn.esprit.autoloc.avis.client.InterServiceCallExecutor;
 import tn.esprit.autoloc.avis.client.ReservationClient;
+import tn.esprit.autoloc.avis.client.TrajetsClient;
 import tn.esprit.autoloc.avis.client.dto.BookingDto;
-import tn.esprit.autoloc.avis.client.dto.RideIndexDto;
+import tn.esprit.autoloc.avis.client.dto.RideDto;
 import tn.esprit.autoloc.avis.entity.ReviewRight;
 import tn.esprit.autoloc.avis.entity.RightStatus;
+import tn.esprit.autoloc.avis.exception.BookingNotFoundException;
 import tn.esprit.autoloc.avis.repository.ReviewRightRepository;
 
 import java.util.ArrayList;
@@ -22,6 +29,8 @@ public class ReviewRightService {
 
     private final ReviewRightRepository reviewRightRepository;
     private final ReservationClient reservationClient;
+    private final TrajetsClient trajetsClient;
+    private final InterServiceCallExecutor interServiceCallExecutor;
 
     @Value("${reviews.booking.completed-status:TERMINEE}")
     private String completedStatus;
@@ -44,12 +53,25 @@ public class ReviewRightService {
         if (right.getExpiresAt() == null) {
             right.setExpiresAt(expirationDate());
         }
-        return reviewRightRepository.save(right);
+        try {
+            return reviewRightRepository.save(right);
+        } catch (DuplicateKeyException e) {
+            throw duplicateRightException();
+        }
     }
 
     // F1 : création des droits à partir d'une réservation (appel MS Réservation)
     public List<ReviewRight> createFromBooking(String bookingId) {
-        BookingDto booking = reservationClient.getBooking(bookingId);
+        BookingDto booking = interServiceCallExecutor.execute("reservation", "GET /bookings/" + bookingId, () -> {
+            try {
+                return reservationClient.getBooking(bookingId);
+            } catch (FeignException e) {
+                if (e.status() == 500) {
+                    throw new BookingNotFoundException(bookingId, e);
+                }
+                throw e;
+            }
+        });
 
         if (!completedStatus.equalsIgnoreCase(booking.getStatus())) {
             throw new ResponseStatusException(HttpStatus.CONFLICT,
@@ -59,9 +81,11 @@ public class ReviewRightService {
         String driverId = booking.getDriverId();
         String passengerId = booking.getPassengerId();
 
-        // Si la réservation ne contient pas le conducteur, on le cherche dans l'index des trajets
+        // Compatibilité des index existants : récupérer l'identifiant canonique dans Trajets.
         if (driverId == null && booking.getRideId() != null) {
-            RideIndexDto ride = reservationClient.getRide(booking.getRideId());
+            RideDto ride = interServiceCallExecutor.execute(
+                    "trajets", "GET /api/rides/" + booking.getRideId(),
+                    () -> trajetsClient.getRide(booking.getRideId()));
             driverId = ride.getDriverId();
         }
 
@@ -95,7 +119,11 @@ public class ReviewRightService {
         right.setStatus(RightStatus.PENDING);
         right.setCreatedAt(new Date());
         right.setExpiresAt(expirationDate());
-        created.add(reviewRightRepository.save(right));
+        try {
+            created.add(reviewRightRepository.save(right));
+        } catch (DuplicateKeyException e) {
+            // Une requête concurrente a créé ce droit après notre vérification initiale.
+        }
     }
 
     private Date expirationDate() {
@@ -103,8 +131,9 @@ public class ReviewRightService {
     }
 
     // READ
-    public List<ReviewRight> getAll() {
-        return reviewRightRepository.findAll();
+    public List<ReviewRight> getAll(int page, int size) {
+        return reviewRightRepository.findAll(PageRequest.of(
+                page, size, Sort.by(Sort.Direction.DESC, "createdAt"))).getContent();
     }
 
     public ReviewRight getById(String id) {
@@ -127,9 +156,12 @@ public class ReviewRightService {
         existing.setRideId(updated.getRideId());
         existing.setReviewerId(updated.getReviewerId());
         existing.setRevieweeId(updated.getRevieweeId());
-        if (updated.getStatus() != null) existing.setStatus(updated.getStatus());
         if (updated.getExpiresAt() != null) existing.setExpiresAt(updated.getExpiresAt());
-        return reviewRightRepository.save(existing);
+        try {
+            return reviewRightRepository.save(existing);
+        } catch (DuplicateKeyException e) {
+            throw duplicateRightException();
+        }
     }
 
     public ReviewRight updateStatus(String id, RightStatus status) {
@@ -144,5 +176,10 @@ public class ReviewRightService {
             throw new ResponseStatusException(HttpStatus.NOT_FOUND, "ReviewRight introuvable : " + id);
         }
         reviewRightRepository.deleteById(id);
+    }
+
+    private ResponseStatusException duplicateRightException() {
+        return new ResponseStatusException(HttpStatus.CONFLICT,
+                "Un droit existe déjà pour ce trajet, ce reviewer et ce reviewee");
     }
 }

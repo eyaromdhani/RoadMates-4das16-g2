@@ -6,6 +6,7 @@ import lombok.*;
 import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.UUID;
 
 @Entity
 @Getter @Setter @NoArgsConstructor @AllArgsConstructor
@@ -15,6 +16,7 @@ public class IndexTrajet {
     private Long id;
 
     private Long driverId;
+    private UUID driverUuid;
     private String departure;
     private String arrival;
     private LocalDateTime departAt;

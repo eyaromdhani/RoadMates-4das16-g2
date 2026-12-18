@@ -10,6 +10,7 @@ import lombok.NoArgsConstructor;
 public class RideIndexDto {
     private String id;
     private String driverId;
+    private String driverUuid;
     private String departure;
     private String arrival;
     private String departAt;
