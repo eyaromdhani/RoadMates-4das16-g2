@@ -6,6 +6,8 @@ import org.springframework.http.HttpStatus;
 import org.springframework.web.bind.annotation.*;
 import java.util.List;
 
+import tn.esprit.autoloc.reservation.dto.BookingSummary;
+
 @RestController
 @RequestMapping("/bookings")
 public class BookingController {
@@ -49,4 +51,9 @@ public class BookingController {
     @DeleteMapping("/{id}")
     @ResponseStatus(HttpStatus.NO_CONTENT)
     public void delete(@PathVariable Long id) { service.delete(id); }
+
+    @GetMapping("/ride/{rideId}/summary")
+    public BookingSummary summary(@PathVariable Long rideId) {
+        return service.summary(rideId);
+    }
 }

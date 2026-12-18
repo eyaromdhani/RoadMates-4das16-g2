@@ -5,6 +5,7 @@ import tn.esprit.autoloc.reservation.repository.*;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import java.util.List;
+import tn.esprit.autoloc.reservation.dto.BookingSummary;
 
 @Service
 public class ReservationService {
@@ -91,5 +92,29 @@ public class ReservationService {
         h.setOldStatus(oldS);
         h.setNewStatus(newS);
         historiqueRepository.save(h);
+    }
+
+    public BookingSummary summary(Long rideId) {
+
+        List<Reservation> reservations = repository.findByRideId(rideId);
+
+        long totalBookings = reservations.size();
+
+        List<Reservation> confirmed = reservations.stream()
+                .filter(r -> r.getStatus() == Status.CONFIRMEE)
+                .toList();
+
+        long confirmedBookings = confirmed.size();
+
+        int confirmedSeats = confirmed.stream()
+                .mapToInt(Reservation::getSeats)
+                .sum();
+
+        return new BookingSummary(
+                rideId,
+                totalBookings,
+                confirmedBookings,
+                confirmedSeats
+        );
     }
 }
