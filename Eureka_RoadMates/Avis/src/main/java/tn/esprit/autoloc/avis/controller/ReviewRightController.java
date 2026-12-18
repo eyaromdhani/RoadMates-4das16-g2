@@ -22,6 +22,12 @@ public class ReviewRightController {
         return ResponseEntity.status(HttpStatus.CREATED).body(reviewRightService.create(right));
     }
 
+    // F1 : création des deux droits d'avis à partir d'une réservation terminée
+    @PostMapping("/from-booking/{bookingId}")
+    public ResponseEntity<List<ReviewRight>> createFromBooking(@PathVariable String bookingId) {
+        return ResponseEntity.status(HttpStatus.CREATED).body(reviewRightService.createFromBooking(bookingId));
+    }
+
     @GetMapping
     public List<ReviewRight> getAll() {
         return reviewRightService.getAll();

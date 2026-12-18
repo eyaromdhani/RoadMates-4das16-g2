@@ -7,6 +7,7 @@ import org.springframework.web.server.ResponseStatusException;
 import tn.esprit.autoloc.avis.entity.Review;
 import tn.esprit.autoloc.avis.entity.ReviewRight;
 import tn.esprit.autoloc.avis.entity.RightStatus;
+import tn.esprit.autoloc.avis.messaging.AvisEventPublisher;
 import tn.esprit.autoloc.avis.repository.ReviewRepository;
 import tn.esprit.autoloc.avis.repository.ReviewRightRepository;
 
@@ -20,19 +21,21 @@ public class ReviewService {
     private final ReviewRepository reviewRepository;
     private final ReviewRightRepository reviewRightRepository;
     private final TrustScoreService trustScoreService;
+    private final AvisEventPublisher eventPublisher;
 
     // CREATE
     public Review create(Review review) {
         // 1. Vérifier que le droit d'avis existe ("autorise")
         ReviewRight right = reviewRightRepository
-                .findByRideIdAndReviewerId(review.getRideId(), review.getReviewerId())
+                .findByRideIdAndReviewerIdAndRevieweeId(
+                        review.getRideId(), review.getReviewerId(), review.getRevieweeId())
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.FORBIDDEN,
                         "Aucun droit de laisser un avis pour ce trajet"));
 
         // 2. Vérifier le statut et l'expiration
         if (right.getStatus() != RightStatus.PENDING) {
             throw new ResponseStatusException(HttpStatus.CONFLICT,
-                    "Le droit d'avis est déjà utilisé ou expiré");
+                    "Le droit d'avis est déjà utilisé, expiré ou annulé");
         }
         if (right.getExpiresAt() != null && right.getExpiresAt().before(new Date())) {
             right.setStatus(RightStatus.EXPIRED);
@@ -42,7 +45,6 @@ public class ReviewService {
 
         // 3. Enregistrer l'avis
         review.setId(null);
-        review.setRevieweeId(right.getRevieweeId());
         review.setCreatedAt(new Date());
         Review saved = reviewRepository.save(review);
 
@@ -50,7 +52,10 @@ public class ReviewService {
         right.setStatus(RightStatus.USED);
         reviewRightRepository.save(right);
 
-        // 5. Mettre à jour le TrustScore ("met à jour")
+        // 5. Événement review.created (Fidélité, Notification)
+        eventPublisher.publishReviewCreated(saved);
+
+        // 6. Mettre à jour le TrustScore ("met à jour") : publie trustscore.updated
         trustScoreService.recalculate(saved.getRevieweeId());
 
         return saved;

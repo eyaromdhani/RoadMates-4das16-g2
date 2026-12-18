@@ -1,11 +1,13 @@
 package tn.esprit.autoloc.avis.service;
 
 import lombok.RequiredArgsConstructor;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.web.server.ResponseStatusException;
 import tn.esprit.autoloc.avis.entity.Review;
 import tn.esprit.autoloc.avis.entity.TrustScore;
+import tn.esprit.autoloc.avis.messaging.AvisEventPublisher;
 import tn.esprit.autoloc.avis.repository.ReviewRepository;
 import tn.esprit.autoloc.avis.repository.TrustScoreRepository;
 
@@ -18,6 +20,10 @@ public class TrustScoreService {
 
     private final TrustScoreRepository trustScoreRepository;
     private final ReviewRepository reviewRepository;
+    private final AvisEventPublisher eventPublisher;
+
+    @Value("${reviews.low-reputation-threshold:40}")
+    private double lowReputationThreshold;
 
     // READ
     public TrustScore getByUserId(String userId) {
@@ -49,7 +55,15 @@ public class TrustScoreService {
         ts.setScore(Math.round((avg / 5.0) * 100.0 * 100.0) / 100.0);
         ts.setUpdatedAt(new Date());
 
-        return trustScoreRepository.save(ts);
+        TrustScore saved = trustScoreRepository.save(ts);
+
+        // A2 : événements publiés après chaque recalcul
+        eventPublisher.publishTrustScoreUpdated(saved, TrustLevel.of(saved));
+        if (saved.getReviewCount() > 0 && saved.getScore() < lowReputationThreshold) {
+            eventPublisher.publishReputationLow(saved);
+        }
+
+        return saved;
     }
 
     // DELETE
